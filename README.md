@@ -7,7 +7,7 @@ Native 64-bit OptimFROG (`.ofr` / `.ofs`) input component for **foobar2000 v2.x*
 - Native x64 decoding for OptimFROG Lossless (`.ofr`) and DualStream (`.ofs`)
 - Streams through foobar2000's `file::ptr` (`OptimFROG_openExt`), supporting full Unicode paths and abort callbacks
 - Reports accurate stream metadata (duration, sample rate, bit depth, channels, codec profile, encoder version, average bitrate)
-- Real-time dynamic VBR bitrate reporting during playback (`decode_get_dynamic_info` / `info_set_bitrate_vbr`)
+- Real-time dynamic VBR bitrate reporting during playback (`decode_get_dynamic_info` / `info_set_bitrate_vbr`), smoothed via a 2-second sliding window + EMA (see [Technical Analysis](doc/dynamic_bitrate_analysis.md))
 - Fast sample-accurate seeking
 - APEv2 / ID3v1 tag reading and APEv2 tag writing/removal
 
