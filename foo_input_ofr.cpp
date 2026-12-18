@@ -6,8 +6,9 @@
 
 DECLARE_COMPONENT_VERSION(
     "OptimFROG Decoder",
-    "1.50.0",
+    "1.51.0",
     "Native 64-bit OptimFROG (.ofr / .ofs) input component for foobar2000 v2.x.\n"
+    "Features: native x64 decoding, dynamic VBR bitrate, fast seeking, APEv2 tags & embedded artwork.\n"
     "Powered by official OptimFROG SDK 5.100 (OptimFROG.dll)."
 );
 
@@ -396,6 +397,47 @@ private:
 };
 
 static input_singletrack_factory_t<input_ofr> g_input_ofr_factory;
+
+class album_art_extractor_ofr : public album_art_extractor_v2 {
+public:
+    bool is_our_path(const char* /*p_path*/, const char* p_extension) override {
+        return input_ofr::g_is_our_path(nullptr, p_extension);
+    }
+
+    album_art_extractor_instance_ptr open(file_ptr p_filehint, const char* p_path, abort_callback& p_abort) override {
+        file_ptr f = p_filehint;
+        if (f.is_empty()) {
+            filesystem::g_open_read(f, p_path, p_abort);
+        }
+        return tag_processor_album_art_utils::get()->open(f, p_abort);
+    }
+
+    GUID get_guid() override {
+        return input_ofr::g_get_guid();
+    }
+};
+
+class album_art_editor_ofr : public album_art_editor_v2 {
+public:
+    bool is_our_path(const char* /*p_path*/, const char* p_extension) override {
+        return input_ofr::g_is_our_path(nullptr, p_extension);
+    }
+
+    album_art_editor_instance_ptr open(file_ptr p_filehint, const char* p_path, abort_callback& p_abort) override {
+        file_ptr f = p_filehint;
+        if (f.is_empty()) {
+            filesystem::g_open(f, p_path, filesystem::open_mode_write_existing, p_abort);
+        }
+        return tag_processor_album_art_utils::get()->edit(f, p_abort);
+    }
+
+    GUID get_guid() override {
+        return input_ofr::g_get_guid();
+    }
+};
+
+static service_factory_single_t<album_art_extractor_ofr> g_album_art_extractor_ofr_factory;
+static service_factory_single_t<album_art_editor_ofr> g_album_art_editor_ofr_factory;
 
 DECLARE_FILE_TYPE("OptimFROG files", "*.OFR;*.OFS");
 
