@@ -1,14 +1,15 @@
 #include <SDK/foobar2000.h>
 #include <OptimFROG/OptimFROG.h>
 
+#include <array>
 #include <cstring>
 #include <string>
 
 DECLARE_COMPONENT_VERSION(
     "OptimFROG Decoder",
-    "1.51.0",
+    "1.52.0",
     "Native 64-bit OptimFROG (.ofr / .ofs) input component for foobar2000 v2.x.\n"
-    "Features: native x64 decoding, dynamic VBR bitrate, fast seeking, APEv2 tags & embedded artwork.\n"
+    "Features: native x64 decoding, smoothed sliding-window dynamic VBR bitrate, fast seeking, APEv2 tags & embedded artwork.\n"
     "Powered by official OptimFROG SDK 5.100 (OptimFROG.dll)."
 );
 
@@ -237,20 +238,40 @@ public:
             return false;
         }
 
-        // Track consumed compressed bytes vs decoded samples for real-time dynamic bitrate display
+        // Track consumed compressed bytes vs decoded samples using a 2-second sliding window
+        // (~8 x 0.25s buckets) + light EMA smoothing to eliminate 16 KiB read-buffer quantization steps.
         m_dyn_samples += static_cast<t_uint64>(points_read);
         if (m_info.samplerate > 0 && m_dyn_samples >= (m_info.samplerate / 4)) {
             t_filesize cur_pos = m_file->get_position(p_abort);
-            if (cur_pos > m_dyn_last_pos) {
-                const double sec = static_cast<double>(m_dyn_samples) / static_cast<double>(m_info.samplerate);
-                const t_uint64 delta_bytes = cur_pos - m_dyn_last_pos;
-                const t_int64 kbps = static_cast<t_int64>((static_cast<double>(delta_bytes) * 8.0 / sec + 500.0) / 1000.0);
-                if (kbps > 0) {
-                    m_dyn_bitrate = kbps;
+            t_uint64 delta_bytes = (cur_pos >= m_dyn_last_pos) ? (cur_pos - m_dyn_last_pos) : 0;
+            m_dyn_last_pos = cur_pos;
+
+            m_dyn_ring[m_dyn_ring_idx] = { delta_bytes, m_dyn_samples };
+            m_dyn_ring_idx = (m_dyn_ring_idx + 1) % kDynWindowSlots;
+            if (m_dyn_ring_count < kDynWindowSlots) {
+                ++m_dyn_ring_count;
+            }
+            m_dyn_samples = 0;
+
+            t_uint64 sum_bytes = 0;
+            t_uint64 sum_samples = 0;
+            for (size_t i = 0; i < m_dyn_ring_count; ++i) {
+                sum_bytes += m_dyn_ring[i].bytes;
+                sum_samples += m_dyn_ring[i].samples;
+            }
+            if (sum_bytes > 0 && sum_samples > 0) {
+                const double sec = static_cast<double>(sum_samples) / static_cast<double>(m_info.samplerate);
+                const double win_kbps = (static_cast<double>(sum_bytes) * 8.0 / sec) / 1000.0;
+                if (m_dyn_ema_kbps <= 0.0) {
+                    m_dyn_ema_kbps = win_kbps;
+                } else {
+                    m_dyn_ema_kbps = 0.65 * m_dyn_ema_kbps + 0.35 * win_kbps;
+                }
+                const t_int64 rounded = static_cast<t_int64>(m_dyn_ema_kbps + 0.5);
+                if (rounded > 0) {
+                    m_dyn_bitrate = rounded;
                     m_dyn_dirty = true;
                 }
-                m_dyn_last_pos = cur_pos;
-                m_dyn_samples = 0;
             }
         }
 
@@ -378,9 +399,18 @@ private:
     void reset_dynamic_bitrate(abort_callback& p_abort) {
         m_dyn_last_pos = m_file.is_valid() ? m_file->get_position(p_abort) : 0;
         m_dyn_samples = 0;
+        m_dyn_ring_idx = 0;
+        m_dyn_ring_count = 0;
+        m_dyn_ema_kbps = 0.0;
         m_dyn_bitrate = 0;
         m_dyn_dirty = false;
     }
+
+    struct dyn_bucket {
+        t_uint64 bytes = 0;
+        t_uint64 samples = 0;
+    };
+    static constexpr size_t kDynWindowSlots = 8;
 
     service_ptr_t<file> m_file;
     ofr_reader_ctx m_ctx;
@@ -392,6 +422,10 @@ private:
     pfc::array_t<t_uint8> m_pcm_buf;
     t_filesize m_dyn_last_pos = 0;
     t_uint64 m_dyn_samples = 0;
+    std::array<dyn_bucket, kDynWindowSlots> m_dyn_ring = {};
+    size_t m_dyn_ring_idx = 0;
+    size_t m_dyn_ring_count = 0;
+    double m_dyn_ema_kbps = 0.0;
     t_int64 m_dyn_bitrate = 0;
     bool m_dyn_dirty = false;
 };
